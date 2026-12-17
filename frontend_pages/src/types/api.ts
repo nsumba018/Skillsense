@@ -547,8 +547,11 @@ export interface AdminStats {
   }
   data: {
     total_postings: number
+    /** Standard ICT roles in the taxonomy */
     total_roles: number
     total_sectors: number
+    /** Distinct job titles across all postings and sectors */
+    distinct_job_titles: number
     active_bulletins: number
     uploads_by_status: Record<string, number>
     recent_uploads: {
@@ -564,6 +567,8 @@ export interface AdminStats {
     last_role_forecast: string | null
     last_sector_forecast: string | null
     model_version: string | null
+    /** ICT roles in the latest role forecast run */
+    roles_forecast: number
     accuracy: number | null
   }
 }

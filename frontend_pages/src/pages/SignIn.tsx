@@ -4,12 +4,6 @@ import { AtSign, Lock, Eye, EyeOff, ArrowRight, Loader2, AlertCircle } from 'luc
 import { useAuth } from '../auth/AuthContext'
 import { ApiError } from '../services/http'
 
-const DEMO_ACCOUNTS = [
-  { role: 'Labour Market Analyst', email: 'analyst@skillsense.rw', password: 'analyst123' },
-  { role: 'Education Planner', email: 'planner@skillsense.rw', password: 'planner123' },
-  { role: 'Career Advisor', email: 'advisor@skillsense.rw', password: 'advisor123' },
-] as const
-
 export default function SignIn() {
   const { user, loading, login } = useAuth()
   const navigate = useNavigate()
@@ -21,11 +15,6 @@ export default function SignIn() {
   const [remember, setRemember] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  function fillCredentials(demo: typeof DEMO_ACCOUNTS[number]) {
-    setEmail(demo.email)
-    setPassword(demo.password)
-    setError(null)
-  }
 
   if (!loading && user && !submitting) return <Navigate to={user.must_change_password ? '/set-password' : from} replace />
 
@@ -209,28 +198,6 @@ export default function SignIn() {
               {!submitting && <ArrowRight className="h-5 w-5" />}
             </button>
           </form>
-
-          {/* Demo credentials */}
-          <div className="mt-5 rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2.5">
-            <p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-blue-700">Demo accounts</p>
-            <div className="space-y-1.5">
-              {DEMO_ACCOUNTS.map((d) => (
-                <button
-                  key={d.role}
-                  type="button"
-                  onClick={() => fillCredentials(d)}
-                  className={`flex w-full items-center justify-between rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors ${
-                    email === d.email
-                      ? 'border-blue-400 bg-blue-100 text-blue-900'
-                      : 'border-blue-200 bg-white text-gray-700 hover:border-blue-300 hover:bg-blue-50'
-                  }`}
-                >
-                  <span className="font-semibold">{d.role}</span>
-                  <span className="text-[11px] text-gray-400">{d.email}</span>
-                </button>
-              ))}
-            </div>
-          </div>
         </div>
       </main>
     </div>

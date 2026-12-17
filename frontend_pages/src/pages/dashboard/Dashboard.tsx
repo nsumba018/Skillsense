@@ -88,7 +88,7 @@ export default function Dashboard() {
                 <Database className="h-5 w-5 text-blue-600" />
               </div>
               <div className="mt-3 text-4xl font-extrabold tracking-tight text-gray-900">{fmtInt(s.data.total_postings)}</div>
-              <p className="mt-3 text-xs text-gray-500">{s.data.total_roles} roles · {s.data.total_sectors} sectors tracked</p>
+              <p className="mt-3 text-xs text-gray-500">Across {s.data.total_sectors} sectors · {fmtInt(s.data.distinct_job_titles)} distinct job titles</p>
             </Card>
             <Card className="p-5">
               <div className="flex items-center justify-between">
@@ -107,7 +107,7 @@ export default function Dashboard() {
                 {s.forecasts.last_role_forecast ? fmtDate(s.forecasts.last_role_forecast) : 'Never'}
               </div>
               {s.forecasts.accuracy != null && (
-                <p className="mt-3 text-xs text-gray-500">Model accuracy: {(s.forecasts.accuracy * 100).toFixed(1)}% (Spearman)</p>
+                <p className="mt-3 text-xs text-gray-500">Rank correlation: {s.forecasts.accuracy.toFixed(2)} (Spearman)</p>
               )}
               {s.forecasts.accuracy == null && (
                 <p className="mt-3 text-xs text-gray-500">{s.forecasts.model_version ?? 'No forecast run yet'}</p>
@@ -254,14 +254,19 @@ export default function Dashboard() {
               <Database className="h-5 w-5 text-gray-400" />
               <h2 className="text-lg font-bold text-gray-900">Data Health</h2>
             </div>
-            <div className="mt-5 grid grid-cols-2 gap-5 sm:grid-cols-4">
+            <div className="mt-5 grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-5">
               <div className="rounded-xl bg-blue-50 p-4 text-center">
                 <div className="text-2xl font-extrabold text-blue-700">{fmtInt(s.data.total_postings)}</div>
                 <div className="mt-1 text-[11px] font-bold uppercase tracking-wider text-blue-500">Job Postings</div>
               </div>
+              <div className="rounded-xl bg-sky-50 p-4 text-center">
+                <div className="text-2xl font-extrabold text-sky-700">{fmtInt(s.data.distinct_job_titles)}</div>
+                <div className="mt-1 text-[11px] font-bold uppercase tracking-wider text-sky-500">Distinct Job Titles</div>
+              </div>
               <div className="rounded-xl bg-indigo-50 p-4 text-center">
-                <div className="text-2xl font-extrabold text-indigo-700">{s.data.total_roles}</div>
-                <div className="mt-1 text-[11px] font-bold uppercase tracking-wider text-indigo-500">Roles Tracked</div>
+                <div className="text-2xl font-extrabold text-indigo-700">{s.forecasts.roles_forecast}</div>
+                <div className="mt-1 text-[11px] font-bold uppercase tracking-wider text-indigo-500">ICT Roles Forecast</div>
+                <div className="mt-0.5 text-[10px] text-indigo-400">of {s.data.total_roles} standard ICT roles</div>
               </div>
               <div className="rounded-xl bg-emerald-50 p-4 text-center">
                 <div className="text-2xl font-extrabold text-emerald-700">{s.data.total_sectors}</div>
@@ -318,8 +323,9 @@ export default function Dashboard() {
                 {s.forecasts.model_version && (
                   <div className="mt-1 text-xs text-gray-500">Model: {s.forecasts.model_version}</div>
                 )}
+                <div className="mt-1 text-xs text-gray-500">{s.forecasts.roles_forecast} ICT roles · 6-month, 1-year and 2-year horizons</div>
                 {s.forecasts.accuracy != null && (
-                  <div className="mt-1 text-xs text-gray-500">Accuracy: {(s.forecasts.accuracy * 100).toFixed(1)}% Spearman correlation</div>
+                  <div className="mt-1 text-xs text-gray-500">Spearman rank correlation: {s.forecasts.accuracy.toFixed(2)}</div>
                 )}
               </div>
               <div className="rounded-xl border border-gray-200 p-5">
@@ -327,7 +333,7 @@ export default function Dashboard() {
                 <div className="mt-2 text-sm font-bold text-gray-900">
                   {s.forecasts.last_sector_forecast ? `Last run: ${fmtDateTime(s.forecasts.last_sector_forecast)}` : 'No sector forecast yet'}
                 </div>
-                <div className="mt-1 text-xs text-gray-500">{s.data.total_sectors} sectors · {s.data.total_roles} roles covered</div>
+                <div className="mt-1 text-xs text-gray-500">All {s.data.total_sectors} economic sectors covered</div>
               </div>
             </div>
           </Card>

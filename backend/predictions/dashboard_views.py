@@ -4,6 +4,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, IsAdminUser
 from django.db.models import Count
+from django.utils import timezone
 from taxonomy.models import NormalizedRole, Sector, HistoricalDemand, MacroIndicator, SectorEmployment
 from uploads.models import JobPosting, DataUpload
 from curriculum.models import CurriculumBulletin
@@ -168,7 +169,8 @@ class AdminStatsView(APIView):
         users_by_role = dict(users.values_list('role').annotate(c=Count('id')).order_by())
         total_users = users.count()
 
-        pending_invites = Invitation.objects.filter(status='pending').count()
+        # Pending = invited, one-time password not yet replaced, and not expired
+        pending_invites = Invitation.objects.filter(status='pending', expires_at__gte=timezone.now()).count()
 
         recent_users = list(
             User.objects.filter(is_active=True)
@@ -183,11 +185,16 @@ class AdminStatsView(APIView):
         uploads_by_status = dict(uploads.values_list('status').annotate(c=Count('id')).order_by())
 
         total_postings = JobPosting.objects.count()
-        total_roles = NormalizedRole.objects.count()
+        total_roles = NormalizedRole.objects.count()  # standard ICT roles in the taxonomy
         total_sectors = Sector.objects.count()
         active_bulletins = CurriculumBulletin.objects.filter(is_active=True).count()
+        distinct_job_titles = JobPosting.objects.values('title').distinct().count()  # all sectors
 
         latest_forecast = ForecastRun.objects.order_by('-created_at').first()
+        forecast_roles = (
+            RoleForecast.objects.filter(forecast_run=latest_forecast).values('role').distinct().count()
+            if latest_forecast else 0
+        )
         latest_sector_forecast = SectorForecastRun.objects.order_by('-created_at').first()
 
         return Response({
@@ -201,6 +208,7 @@ class AdminStatsView(APIView):
                 'total_postings': total_postings,
                 'total_roles': total_roles,
                 'total_sectors': total_sectors,
+                'distinct_job_titles': distinct_job_titles,
                 'active_bulletins': active_bulletins,
                 'uploads_by_status': uploads_by_status,
                 'recent_uploads': recent_uploads,
@@ -209,6 +217,7 @@ class AdminStatsView(APIView):
                 'last_role_forecast': latest_forecast.created_at if latest_forecast else None,
                 'last_sector_forecast': latest_sector_forecast.created_at if latest_sector_forecast else None,
                 'model_version': latest_forecast.model_version if latest_forecast else None,
+                'roles_forecast': forecast_roles,
                 'accuracy': latest_forecast.accuracy_spearman if latest_forecast else None,
             },
         })
