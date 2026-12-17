@@ -18,6 +18,8 @@ export default function ProtectedRoute({ children, path }: { children: React.Rea
     )
   }
   if (!user) return <Navigate to="/signin" replace state={{ from: location.pathname }} />
+  // Signed in with the emailed one-time password: choose a real password before anything else.
+  if (user.must_change_password) return <Navigate to="/set-password" replace />
 
   if (roles && !roles.includes(user.role)) {
     return (

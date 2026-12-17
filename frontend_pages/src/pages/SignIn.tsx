@@ -27,16 +27,23 @@ export default function SignIn() {
     setError(null)
   }
 
-  if (!loading && user) return <Navigate to={from} replace />
+  if (!loading && user && !submitting) return <Navigate to={user.must_change_password ? '/set-password' : from} replace />
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
     setSubmitting(true)
     try {
-      await login(email.trim(), password, remember)
-      navigate(from, { replace: true })
+      const me = await login(email.trim(), password, remember)
+      if (me.must_change_password) {
+        navigate('/set-password', { replace: true, state: { oneTimePassword: password } })
+      } else {
+        navigate(from, { replace: true })
+      }
     } catch (err) {
+      // Only reset on failure: on success the page is navigating away, and clearing `submitting` first would let the
+      // "already signed in" redirect above win the race and drop the one-time password passed to /set-password.
+      setSubmitting(false)
       setError(
         err instanceof ApiError && err.status === 401
           ? 'Incorrect email or password.'
@@ -44,8 +51,6 @@ export default function SignIn() {
             ? err.message
             : 'Sign-in failed. Please try again.',
       )
-    } finally {
-      setSubmitting(false)
     }
   }
 

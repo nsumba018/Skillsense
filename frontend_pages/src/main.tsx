@@ -7,7 +7,7 @@ import App from './App'
 import { AuthProvider, useAuth } from './auth/AuthContext'
 import ProtectedRoute from './auth/ProtectedRoute'
 import SignIn from './pages/SignIn'
-import AcceptInvite from './pages/AcceptInvite'
+import SetPassword from './pages/SetPassword'
 import ForgotPassword from './pages/ForgotPassword'
 import ResetPassword from './pages/ResetPassword'
 import Dashboard from './pages/dashboard/Dashboard'
@@ -61,7 +61,9 @@ createRoot(document.getElementById('root')!).render(
             <Route path="/" element={<App />} />
             <Route path="/signup" element={<Navigate to="/signin" replace />} />
             <Route path="/signin" element={<SignIn />} />
-            <Route path="/invite/accept" element={<AcceptInvite />} />
+            <Route path="/set-password" element={<SetPassword />} />
+            {/* Old emailed invitation links: invitations now carry a one-time password instead */}
+            <Route path="/invite/accept" element={<Navigate to="/signin" replace />} />
             <Route path="/forgot-password" element={<ForgotPassword />} />
             <Route path="/reset-password" element={<ResetPassword />} />
 

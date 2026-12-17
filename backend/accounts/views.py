@@ -1,15 +1,19 @@
+import logging
+
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.mail import send_mail
+from django.db import transaction
+from django.db.models import Q
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import generics, status
-from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.exceptions import APIException, NotFound, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
@@ -18,15 +22,14 @@ from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
-from .invitations import create_invitation, resend_invitation
+from .invitations import InvitationEmailError, complete_invitation, create_invitation, resend_invitation
 from .models import Institution, Invitation
 from .permissions import IsAdminUser
 from .serializers import (
-    AcceptInviteSerializer,
     AdminUserSerializer,
     ChangePasswordSerializer,
     InstitutionSerializer,
-    InviteDetailSerializer,
+    LoginSerializer,
     LogoutSerializer,
     PasswordResetConfirmSerializer,
     PasswordResetRequestSerializer,
@@ -38,6 +41,12 @@ from .serializers import (
 from .tokens import active_tokens, refresh_jti, revoke_tokens
 
 User = get_user_model()
+logger = logging.getLogger(__name__)
+
+
+class EmailNotSent(APIException):
+    status_code = status.HTTP_502_BAD_GATEWAY
+    default_code = 'email_not_sent'
 
 
 @extend_schema(responses={403: OpenApiTypes.OBJECT})
@@ -55,6 +64,7 @@ class RegisterView(APIView):
 class LoginView(TokenObtainPairView):
     """POST /api/auth/login/: Get JWT access + refresh tokens."""
     permission_classes = [AllowAny]
+    serializer_class = LoginSerializer
 
 
 class RefreshView(TokenRefreshView):
@@ -108,6 +118,7 @@ class ChangePasswordView(generics.GenericAPIView):
         serializer.is_valid(raise_exception=True)
         request.user.set_password(serializer.validated_data['new_password'])
         request.user.save(update_fields=['password'])
+        complete_invitation(request.user)
         revoked = revoke_tokens(request.user, except_jti=refresh_jti(serializer.validated_data.get('refresh')))
         return Response({'detail': 'Password updated.', 'other_sessions_signed_out': revoked})
 
@@ -123,7 +134,7 @@ class PasswordResetRequestView(generics.GenericAPIView):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         email = serializer.validated_data['email']
-        user = User.objects.filter(email__iexact=email, is_active=True).first()
+        user = User.objects.filter(Q(email__iexact=email) | Q(contact_email__iexact=email), is_active=True).first()
         if user:
             uid = urlsafe_base64_encode(force_bytes(user.pk))
             token = default_token_generator.make_token(user)
@@ -135,7 +146,7 @@ class PasswordResetRequestView(generics.GenericAPIView):
                 f"Use the link below to choose a new password. It expires in {minutes} minutes.\n\n{link}\n\n"
                 "If you didn't request this, you can ignore this email.",
                 settings.DEFAULT_FROM_EMAIL,
-                [user.email],
+                [user.mail_to],
             )
         return Response({'detail': 'If an account exists for that email, a reset link has been sent.'})
 
@@ -164,6 +175,7 @@ class PasswordResetConfirmView(generics.GenericAPIView):
             raise ValidationError({'new_password': list(e.messages)})
         user.set_password(data['new_password'])
         user.save(update_fields=['password'])
+        complete_invitation(user)
         revoke_tokens(user)
         return Response({'detail': 'Password has been reset. You can now sign in.'})
 
@@ -202,12 +214,21 @@ class AdminUserListView(generics.ListCreateAPIView):
     serializer_class = AdminUserSerializer
     permission_classes = [IsAdminUser]
     filterset_fields = ['role', 'is_active', 'institution']
-    search_fields = ['email', 'first_name', 'last_name']
+    search_fields = ['email', 'contact_email', 'first_name', 'last_name']
     ordering_fields = ['date_joined', 'last_login', 'email']
 
     def perform_create(self, serializer):
-        user = serializer.save()
-        create_invitation(user, self.request.user)
+        # All or nothing: if the email can't be sent, the new account is rolled back so the admin can simply retry.
+        try:
+            with transaction.atomic():
+                user = serializer.save()
+                create_invitation(user, self.request.user)
+        except InvitationEmailError as exc:
+            logger.error('Invitation email to %s failed: %s', serializer.validated_data.get('contact_email'), exc)
+            raise EmailNotSent(
+                f"The invitation email to {serializer.validated_data.get('contact_email')} could not be sent, "
+                "so no account was created. Check the email settings and try again."
+            )
 
 
 class AdminUserDetailView(generics.RetrieveUpdateAPIView):
@@ -217,53 +238,9 @@ class AdminUserDetailView(generics.RetrieveUpdateAPIView):
     permission_classes = [IsAdminUser]
 
 
-class InviteDetailView(APIView):
-    """GET /api/auth/invite/?token=xxx: Fetch invite info so the frontend can show the welcome page."""
-    permission_classes = [AllowAny]
-
-    @extend_schema(responses=InviteDetailSerializer)
-    def get(self, request):
-        token = request.query_params.get('token')
-        if not token:
-            raise ValidationError({'token': 'Token is required.'})
-        try:
-            invitation = Invitation.objects.select_related('user', 'user__institution').get(token=token)
-        except Invitation.DoesNotExist:
-            raise NotFound('Invalid invitation link.')
-        if invitation.is_expired:
-            invitation.status = Invitation.Status.EXPIRED
-            invitation.save(update_fields=['status'])
-        if invitation.status == Invitation.Status.ACCEPTED:
-            raise NotFound('This invitation has already been accepted.')
-        return Response(InviteDetailSerializer(invitation).data)
-
-
-class AcceptInviteView(generics.GenericAPIView):
-    """POST /api/auth/invite/accept/: Set password and activate the invited account."""
-    serializer_class = AcceptInviteSerializer
-    permission_classes = [AllowAny]
-
-    def post(self, request):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        invitation = serializer.validated_data['invitation']
-        user = invitation.user
-        user.set_password(serializer.validated_data['password'])
-        user.is_active = True
-        user.save(update_fields=['password', 'is_active'])
-        invitation.status = Invitation.Status.ACCEPTED
-        invitation.save(update_fields=['status'])
-        tokens = RefreshToken.for_user(user)
-        return Response({
-            'access': str(tokens.access_token),
-            'refresh': str(tokens),
-            'user': UserSerializer(user).data,
-        })
-
-
 @extend_schema(responses=OpenApiTypes.OBJECT)
 class ResendInviteView(APIView):
-    """POST /api/auth/invite/resend/: Regenerate token and re-send the invitation email."""
+    """POST /api/auth/invite/resend/: Issue a new one-time password and email it again (the old one stops working)."""
     permission_classes = [IsAdminUser]
 
     def post(self, request):
@@ -274,7 +251,15 @@ class ResendInviteView(APIView):
             invitation = Invitation.objects.select_related('user').get(user_id=user_id)
         except Invitation.DoesNotExist:
             raise NotFound('No invitation found for this user.')
-        if invitation.status == Invitation.Status.ACCEPTED:
-            raise ValidationError({'detail': 'This invitation has already been accepted.'})
-        resend_invitation(invitation)
-        return Response({'detail': f'Invitation re-sent to {invitation.user.email}.'})
+        if invitation.status == Invitation.Status.ACCEPTED or not invitation.user.must_change_password:
+            raise ValidationError({'detail': 'This user has already set their password.'})
+        try:
+            with transaction.atomic():
+                resend_invitation(invitation)
+        except InvitationEmailError as exc:
+            logger.error('Invitation email to %s failed: %s', invitation.user.mail_to, exc)
+            raise EmailNotSent(
+                f'The invitation email to {invitation.user.mail_to} could not be sent. '
+                'Their previous one-time password still works. Check the email settings and try again.'
+            )
+        return Response({'detail': f'A new one-time password was sent to {invitation.user.mail_to}.'})

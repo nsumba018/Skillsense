@@ -127,7 +127,8 @@ CORS_ALLOW_HEADERS = (*default_headers, 'x-refresh-token')
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        # JWT, plus: an account still on its one-time password can only change it (see accounts/authentication.py)
+        'accounts.authentication.JWTAuthentication',
     ),
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated',
@@ -145,15 +146,28 @@ REST_FRAMEWORK = {
     },
 }
 
-# ---- Email (password reset). Console backend prints the email in the server log during development. ----
-EMAIL_BACKEND = env('EMAIL_BACKEND', default='django.core.mail.backends.console.EmailBackend')
+# ---- Email (invitations, password reset) ----
+# With BREVO_API_KEY set, mail goes out through Brevo's HTTPS API (works on hosts that block SMTP ports, such as
+# Render's free plan). Without it, the console backend prints each email in the server log.
+BREVO_API_KEY = env('BREVO_API_KEY', default='')
+EMAIL_BACKEND = env(
+    'EMAIL_BACKEND',
+    default='anymail.backends.brevo.EmailBackend' if BREVO_API_KEY else 'django.core.mail.backends.console.EmailBackend',
+)
+ANYMAIL = {'BREVO_API_KEY': BREVO_API_KEY}
 EMAIL_HOST = env('EMAIL_HOST', default='localhost')
 EMAIL_PORT = env.int('EMAIL_PORT', default=25)
 EMAIL_HOST_USER = env('EMAIL_HOST_USER', default='')
 EMAIL_HOST_PASSWORD = env('EMAIL_HOST_PASSWORD', default='')
 EMAIL_USE_TLS = env.bool('EMAIL_USE_TLS', default=False)
+EMAIL_TIMEOUT = env.int('EMAIL_TIMEOUT', default=20)
+# Brevo only sends from a verified sender, so set this to the address you verified there.
 DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', default='SkillSense <no-reply@skillsense.rw>')
 FRONTEND_URL = env('FRONTEND_URL', default='http://localhost:5173')
+# Domain of the sign-in addresses SkillSense generates for invited users (first.last@<domain>).
+SKILLSENSE_LOGIN_DOMAIN = env('SKILLSENSE_LOGIN_DOMAIN', default='skillsense.rw')
+# Hours an emailed one-time password stays valid.
+INVITE_PASSWORD_VALID_HOURS = env.int('INVITE_PASSWORD_VALID_HOURS', default=72)
 PASSWORD_RESET_TIMEOUT = env.int('PASSWORD_RESET_TIMEOUT', default=3600)  # seconds a reset link stays valid
 
 SIMPLE_JWT = {

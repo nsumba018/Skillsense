@@ -15,7 +15,7 @@ interface AuthState {
   user: User | null
   loading: boolean
   isAdmin: boolean
-  login: (email: string, password: string, remember: boolean) => Promise<void>
+  login: (email: string, password: string, remember: boolean) => Promise<User>
   logout: () => Promise<void>
   setUser: (u: User) => void
 }
@@ -52,7 +52,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = useCallback(async (email: string, password: string, remember: boolean) => {
     const tokens = await authApi.login(email, password)
     tokenStore.set(tokens, remember)
-    setUser(await authApi.me())
+    const me = await authApi.me()
+    setUser(me)
+    return me
   }, [])
 
   const logout = useCallback(async () => {

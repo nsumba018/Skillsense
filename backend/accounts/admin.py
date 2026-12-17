@@ -11,15 +11,15 @@ class InstitutionAdmin(admin.ModelAdmin):
 
 @admin.register(User)
 class UserAdmin(BaseUserAdmin):
-    list_display = ['email', 'first_name', 'last_name', 'role', 'is_active']
+    list_display = ['email', 'contact_email', 'first_name', 'last_name', 'role', 'is_active', 'must_change_password']
     list_filter = ['role', 'is_active']
-    search_fields = ['email', 'first_name', 'last_name']
+    search_fields = ['email', 'contact_email', 'first_name', 'last_name']
     ordering = ['email']
     fieldsets = (
         (None, {'fields': ('email', 'password')}),
-        ('Personal Info', {'fields': ('first_name', 'last_name')}),
+        ('Personal Info', {'fields': ('first_name', 'last_name', 'contact_email')}),
         ('Role & Institution', {'fields': ('role', 'institution')}),
-        ('Permissions', {'fields': ('is_active', 'is_staff', 'is_superuser', 'groups', 'user_permissions')}),
+        ('Permissions', {'fields': ('is_active', 'must_change_password', 'is_staff', 'is_superuser', 'groups', 'user_permissions')}),
         ('Important Dates', {'fields': ('last_login', 'date_joined')}),
     )
     add_fieldsets = (

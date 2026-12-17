@@ -21,13 +21,18 @@ export interface Institution {
 
 export interface User {
   id: number
+  /** SkillSense sign-in address, e.g. jean.mugabo@skillsense.rw */
   email: string
+  /** The person's real email: invitations and password resets are sent here */
+  contact_email: string
   username: string
   first_name: string
   last_name: string
   role: UserRole
   institution: Institution | null
   is_active: boolean
+  /** True while the account still uses the emailed one-time password */
+  must_change_password: boolean
   date_joined: string
 }
 
@@ -57,12 +62,6 @@ export interface Session {
 export interface AdminUser extends User {
   last_login: string | null
   invitation_status?: 'pending' | 'accepted' | 'expired' | null
-}
-
-export interface InviteInfo {
-  user: { email: string; first_name: string; last_name: string; role: UserRole; institution: Institution | null }
-  expires_at: string
-  status: 'pending' | 'accepted' | 'expired'
 }
 
 /* ---------- taxonomy ---------- */

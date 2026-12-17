@@ -25,7 +25,6 @@ import type {
   DataUpload,
   GeographicSummary,
   Institution,
-  InviteInfo,
   Session,
   DemandOutlookReport,
   RoleDeepDiveReport,
@@ -94,19 +93,14 @@ export const authApi = {
     request<Paginated<AdminUser>>('/api/auth/users/', { params }),
   updateUser: (id: number, data: { role?: string; is_active?: boolean; institution_id?: number | null }) =>
     request<AdminUser>(`/api/auth/users/${id}/`, { method: 'PATCH', body: data }),
+  /** Invite someone: SkillSense generates their sign-in email and emails a one-time password to contact_email. */
   createUser: (data: {
-    email: string
+    contact_email: string
     first_name: string
     last_name: string
     role: string
     institution_id?: number | null
   }) => request<AdminUser>('/api/auth/users/', { method: 'POST', body: data }),
-  inviteDetail: (token: string) =>
-    request<InviteInfo>('/api/auth/invite/', { params: { token }, auth: false }),
-  acceptInvite: (token: string, password: string, password_confirm: string) =>
-    request<{ access: string; refresh: string; user: import('../types/api').User }>('/api/auth/invite/accept/', {
-      method: 'POST', body: { token, password, password_confirm }, auth: false,
-    }),
   resendInvite: (userId: number) =>
     request<{ detail: string }>('/api/auth/invite/resend/', { method: 'POST', body: { user_id: userId } }),
   updateMe: (data: Pick<User, 'email' | 'username' | 'first_name' | 'last_name'>) =>

@@ -33,7 +33,12 @@ class User(AbstractUser):
         EDUCATION_CURRICULUM_PLANNER = 'education_curriculum_planner', 'Education / Curriculum Planner'
         LABOR_MARKET_ANALYST = 'labor_market_analyst', 'Labour Market Analyst'
 
+    # The SkillSense sign-in address (e.g. jean.mugabo@skillsense.rw). It is a login name, not a mailbox.
     email = models.EmailField(unique=True)
+    # The person's real address: invitations and password-reset links are sent here.
+    contact_email = models.EmailField(blank=True, default='')
+    # Set while the account still uses the emailed one-time password; cleared once the user picks their own.
+    must_change_password = models.BooleanField(default=False)
     role = models.CharField(
         max_length=32,
         choices=UserRole.choices,
@@ -55,6 +60,11 @@ class User(AbstractUser):
 
     def __str__(self):
         return f"{self.get_full_name()} ({self.role})"
+
+    @property
+    def mail_to(self):
+        """Where emails for this user go: their real address when we have one, else the login address."""
+        return self.contact_email or self.email
 
     @property
     def is_admin_user(self):

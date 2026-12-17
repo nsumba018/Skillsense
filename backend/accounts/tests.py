@@ -6,7 +6,11 @@ from django.test import override_settings
 from rest_framework.test import APITestCase
 from rest_framework.throttling import ScopedRateThrottle
 
-from .models import Institution, User
+from datetime import timedelta
+
+from django.utils import timezone
+
+from .models import Institution, Invitation, User
 
 PW = 'Str0ng-pass!23'
 fast_hashing = override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
@@ -221,20 +225,6 @@ class UserManagementTests(AuthMixin, APITestCase):
         r = self.client.get('/api/auth/users/?role=career_training_advisor')
         self.assertEqual([u['email'] for u in r.data['results']], ['adv@x.rw'])
 
-    def test_admin_creates_admin_and_user_can_sign_in(self):
-        self.auth('admin@x.rw')
-        r = self.client.post('/api/auth/users/', {'email': 'boss@x.rw', 'first_name': 'B', 'last_name': 'Oss', 'role': 'admin', 'password': PW}, format='json')
-        self.assertEqual(r.status_code, 201, r.content)
-        self.assertNotIn('password', r.data)
-        self.client.credentials()
-        self.assertEqual(self.client.post('/api/auth/login/', {'email': 'boss@x.rw', 'password': PW}, format='json').status_code, 200)
-        self.assertTrue(User.objects.get(email='boss@x.rw').is_admin_user)
-
-    def test_create_requires_password(self):
-        self.auth('admin@x.rw')
-        r = self.client.post('/api/auth/users/', {'email': 'np@x.rw', 'role': 'admin'}, format='json')
-        self.assertEqual(r.status_code, 400)
-
     def test_admin_changes_role_and_deactivates(self):
         self.auth('admin@x.rw')
         uid = User.objects.get(email='ana@x.rw').id
@@ -256,3 +246,146 @@ class UserManagementTests(AuthMixin, APITestCase):
         self.auth('admin@x.rw')
         uid = User.objects.get(email='ana@x.rw').id
         self.assertEqual(self.client.patch(f'/api/auth/users/{uid}/', {'role': 'superhero'}, format='json').status_code, 400)
+
+
+def one_time_password(message):
+    return re.search(r'One-time password:\s+(\S+)', message.body).group(1)
+
+
+@fast_hashing
+@override_settings(SKILLSENSE_LOGIN_DOMAIN='skillsense.rw', FRONTEND_URL='https://app.example')
+class InvitationTests(AuthMixin, APITestCase):
+    def setUp(self):
+        self.admin = make_user('admin@x.rw', role=User.UserRole.ADMIN)
+
+    def invite(self, **kw):
+        self.auth('admin@x.rw')
+        data = {'contact_email': 'Jean.Mugabo@Gmail.com', 'first_name': 'Jean', 'last_name': 'Mugabo',
+                'role': 'career_training_advisor', **kw}
+        r = self.client.post('/api/auth/users/', data, format='json')
+        self.client.credentials()
+        return r
+
+    def test_invite_generates_login_and_emails_one_time_password_to_real_address(self):
+        r = self.invite()
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(r.data['email'], 'jean.mugabo@skillsense.rw')
+        self.assertEqual(r.data['contact_email'], 'jean.mugabo@gmail.com')
+        self.assertTrue(r.data['must_change_password'])
+        self.assertEqual(r.data['invitation_status'], 'pending')
+        self.assertEqual(len(mail.outbox), 1)
+        msg = mail.outbox[0]
+        self.assertEqual(msg.to, ['jean.mugabo@gmail.com'])
+        self.assertIn('jean.mugabo@skillsense.rw', msg.body)
+        self.assertIn('https://app.example/signin', msg.body)
+        self.assertEqual(len(msg.alternatives), 1)  # HTML version too
+        pw = one_time_password(msg)
+        self.assertEqual(len(pw), 12)
+        # Signs in with the generated login (any letter case) and the one-time password
+        tokens = self.login('Jean.Mugabo@skillsense.rw', pw)
+        self.assertIn('access', tokens)
+
+    def test_one_time_password_only_allows_changing_it(self):
+        self.invite()
+        pw = one_time_password(mail.outbox[0])
+        tokens = self.auth('jean.mugabo@skillsense.rw', pw)
+        me = self.client.get('/api/auth/me/')
+        self.assertEqual(me.status_code, 200)
+        self.assertTrue(me.data['must_change_password'])
+        blocked = self.client.get('/api/auth/sessions/')
+        self.assertEqual(blocked.status_code, 403)
+        self.assertEqual(blocked.data['detail'].code, 'password_change_required')
+        self.assertEqual(self.client.put('/api/auth/me/', {'first_name': 'X'}, format='json').status_code, 403)
+        # Same password again is refused
+        same = self.client.post('/api/auth/change-password/', {'old_password': pw, 'new_password': pw}, format='json')
+        self.assertEqual(same.status_code, 400)
+        r = self.client.post('/api/auth/change-password/',
+                             {'old_password': pw, 'new_password': PW, 'refresh': tokens['refresh']}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        user = User.objects.get(email='jean.mugabo@skillsense.rw')
+        self.assertFalse(user.must_change_password)
+        self.assertEqual(user.invitation.status, Invitation.Status.ACCEPTED)
+        self.assertEqual(self.client.get('/api/auth/sessions/').status_code, 200)
+        self.client.credentials()
+        self.login('jean.mugabo@skillsense.rw', PW)
+
+    def test_same_name_gets_numbered_login(self):
+        self.invite()
+        r = self.invite(contact_email='other.jean@yahoo.fr')
+        self.assertEqual(r.data['email'], 'jean.mugabo2@skillsense.rw')
+
+    def test_accents_and_spaces_in_names(self):
+        r = self.invite(first_name='Hervé', last_name='Irakoze Nsumba', contact_email='h@x.com')
+        self.assertEqual(r.data['email'], 'herve.irakozensumba@skillsense.rw')
+
+    def test_contact_email_rules(self):
+        self.assertEqual(self.invite(contact_email='').status_code, 400)
+        self.assertEqual(self.invite(contact_email='someone@skillsense.rw').status_code, 400)
+        self.assertEqual(self.invite(contact_email='admin@x.rw').status_code, 400)  # already an account
+        self.assertEqual(self.invite(first_name='  ').status_code, 400)
+        self.assertEqual(self.invite().status_code, 201)
+        self.assertEqual(self.invite().status_code, 400)  # same person twice
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_email_failure_creates_no_account(self):
+        with mock.patch('accounts.invitations.EmailMultiAlternatives.send', side_effect=OSError('connection refused')):
+            r = self.invite()
+        self.assertEqual(r.status_code, 502)
+        self.assertIn('no account was created', r.data['detail'])
+        self.assertFalse(User.objects.filter(contact_email='jean.mugabo@gmail.com').exists())
+        self.assertEqual(self.invite().status_code, 201)  # retry works
+
+    def test_expired_one_time_password_is_refused(self):
+        self.invite()
+        pw = one_time_password(mail.outbox[0])
+        Invitation.objects.update(expires_at=timezone.now() - timedelta(minutes=1))
+        r = self.client.post('/api/auth/login/', {'email': 'jean.mugabo@skillsense.rw', 'password': pw}, format='json')
+        self.assertEqual(r.status_code, 403)
+        self.assertIn('expired', r.data['detail'])
+
+    def test_resend_issues_new_password_and_old_one_stops_working(self):
+        r = self.invite()
+        old = one_time_password(mail.outbox[0])
+        Invitation.objects.update(expires_at=timezone.now() - timedelta(minutes=1))
+        self.auth('admin@x.rw')
+        res = self.client.post('/api/auth/invite/resend/', {'user_id': r.data['id']}, format='json')
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(len(mail.outbox), 2)
+        self.assertEqual(mail.outbox[1].to, ['jean.mugabo@gmail.com'])
+        new = one_time_password(mail.outbox[1])
+        self.assertNotEqual(old, new)
+        self.client.credentials()
+        self.assertEqual(self.client.post('/api/auth/login/', {'email': 'jean.mugabo@skillsense.rw', 'password': old}, format='json').status_code, 401)
+        self.login('jean.mugabo@skillsense.rw', new)
+
+    def test_resend_failure_keeps_previous_password(self):
+        r = self.invite()
+        old = one_time_password(mail.outbox[0])
+        self.auth('admin@x.rw')
+        with mock.patch('accounts.invitations.EmailMultiAlternatives.send', side_effect=OSError('down')):
+            res = self.client.post('/api/auth/invite/resend/', {'user_id': r.data['id']}, format='json')
+        self.assertEqual(res.status_code, 502)
+        self.client.credentials()
+        self.login('jean.mugabo@skillsense.rw', old)
+
+    def test_cannot_resend_after_password_set(self):
+        r = self.invite()
+        pw = one_time_password(mail.outbox[0])
+        self.auth('jean.mugabo@skillsense.rw', pw)
+        self.client.post('/api/auth/change-password/', {'old_password': pw, 'new_password': PW}, format='json')
+        self.auth('admin@x.rw')
+        self.assertEqual(self.client.post('/api/auth/invite/resend/', {'user_id': r.data['id']}, format='json').status_code, 400)
+
+    def test_password_reset_goes_to_real_address_and_completes_invitation(self):
+        self.invite()
+        mail.outbox.clear()
+        self.client.post('/api/auth/password-reset/', {'email': 'jean.mugabo@gmail.com'}, format='json')
+        self.assertEqual(mail.outbox[0].to, ['jean.mugabo@gmail.com'])
+        uid, token = re.search(r'uid=([^&]+)&token=(\S+)', mail.outbox[0].body).groups()
+        r = self.client.post('/api/auth/password-reset/confirm/', {'uid': uid, 'token': token, 'new_password': PW}, format='json')
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(User.objects.get(contact_email='jean.mugabo@gmail.com').must_change_password)
+
+    def test_existing_accounts_are_not_affected(self):
+        self.auth('admin@x.rw')
+        self.assertEqual(self.client.get('/api/auth/users/').status_code, 200)
